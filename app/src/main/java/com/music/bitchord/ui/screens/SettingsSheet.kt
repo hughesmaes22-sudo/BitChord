@@ -1956,8 +1956,12 @@ fun SettingsScreen(
                         textDecoration = TextDecoration.Underline,
                     ),
                 )
-                withLink(LinkAnnotation.Url("https://discord.com/users/711212829830676511", linkStyles)) {
-                    append("Discord")
+                withLink(LinkAnnotation.Url("https://github.com/hughesmaes22-sudo/BitChord", linkStyles)) {
+                    append("GitHub")
+                }
+                append("  ")
+                withLink(LinkAnnotation.Url("https://http://instagram.com/chsrd_", linkStyles)) {
+                    append("Instagram")
                 }
                 append("\n~YouTube Music & Listen Together Backend")
             },
