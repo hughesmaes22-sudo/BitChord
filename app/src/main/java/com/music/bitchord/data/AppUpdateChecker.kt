@@ -43,7 +43,7 @@ object AppUpdateChecker {
     private const val CACHE_SUBDIR = "updates"
 
     private const val LATEST_RELEASE_URL =
-        "https://api.github.com/repos/kushagrasinghx/BitChord/releases/latest"
+        "https://api.github.com/repos/hughesmaes22-sudo/BitChord/releases/latest"
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -67,7 +67,10 @@ object AppUpdateChecker {
 
     suspend fun check() = withContext(Dispatchers.IO) {
         runCatching {
-            val request = Request.Builder().url(LATEST_RELEASE_URL).build()
+            val request = Request.Builder()
+                .url(LATEST_RELEASE_URL)
+                .header("Accept", "application/vnd.github+json")
+                .build()
             val body = Http.client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) null else response.body?.string()
             } ?: return@runCatching
@@ -76,7 +79,7 @@ object AppUpdateChecker {
             val url = release["html_url"]?.jsonPrimitive?.contentOrNull ?: return@runCatching
             val apkUrl = apkAssetUrl(release)
             val notes = release["body"]?.jsonPrimitive?.contentOrNull
-            val latest = tag.removePrefix("v")
+            val latest = tag.trim().removePrefix("v").removePrefix("V")
             if (isNewer(latest, BuildConfig.VERSION_NAME)) {
                 _available.value = UpdateInfo(latest, url, apkUrl, notes)
             }
@@ -94,36 +97,52 @@ object AppUpdateChecker {
     }
 
     /**
-     * One release carries the phone app and the TV app, each as a universal
-     * APK plus per-ABI splits:
-     *
-     *     BitChord-v1.8.apk     BitChord-v1.8_arm64-v8a.apk     ...
-     *     BitChordTV-v1.8.apk   BitChordTV-v1.8_arm64-v8a.apk   ...
-     *
-     * so this app's APKs are the ones named with its own
-     * [BuildConfig.UPDATE_APK_PREFIX] — "BitChord-" never matches a TV file,
-     * since the prefix ends at the hyphen. The universal build (no `_ABI`
-     * suffix) is taken first, as it installs anywhere; failing that, the split
-     * for this device's ABI. A release with neither leaves
-     * [UpdateInfo.apkUrl] null and the UI falls back to opening the releases
-     * page.
+     * Memilih aset `.apk` yang diunggah pada GitHub Release:
+     * 1. Prioritas utama: aset dengan prefix [BuildConfig.UPDATE_APK_PREFIX]
+     *    (`BitChord-` untuk HP, `BitChordTV-` untuk TV), mengutamakan build universal
+     *    lalu split ABI yang sesuai dengan perangkat.
+     * 2. Fallback (khusus build HP jika nama APK kustom seperti `app-prod-release.apk`):
+     *    memilih aset `.apk` non-TV yang cocok dengan ABI perangkat atau universal.
      */
     private fun apkAssetUrl(release: JsonObject): String? = runCatching {
-        val apks = release["assets"]?.jsonArray
+        val uploadedApks = release["assets"]?.jsonArray
             ?.mapNotNull { it as? JsonObject }
             ?.mapNotNull { asset ->
                 val name = asset["name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
                 val url = asset["browser_download_url"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                val ours = name.startsWith(BuildConfig.UPDATE_APK_PREFIX, ignoreCase = true) &&
-                    name.endsWith(".apk", ignoreCase = true) &&
-                    asset["state"]?.jsonPrimitive?.contentOrNull == "uploaded"
-                if (ours) name.removeSuffix(".apk").removeSuffix(".APK") to url else null
+                val uploaded = asset["state"]?.jsonPrimitive?.contentOrNull == "uploaded"
+                if (uploaded && name.endsWith(".apk", ignoreCase = true)) {
+                    name.dropLast(4) to url
+                } else {
+                    null
+                }
             }
             .orEmpty()
-        apks.firstOrNull { (name, _) -> '_' !in name }?.second
-            ?: Build.SUPPORTED_ABIS.firstNotNullOfOrNull { abi ->
-                apks.firstOrNull { (name, _) -> name.endsWith("_$abi") }?.second
+
+        val prefixed = uploadedApks.filter { (name, _) ->
+            name.startsWith(BuildConfig.UPDATE_APK_PREFIX, ignoreCase = true)
+        }
+
+        val candidates = if (prefixed.isNotEmpty()) {
+            prefixed
+        } else if (BuildConfig.UPDATE_APK_PREFIX.equals("BitChord-", ignoreCase = true)) {
+            uploadedApks.filterNot { (name, _) ->
+                name.startsWith("BitChordTV-", ignoreCase = true)
             }
+        } else {
+            emptyList()
+        }
+
+        if (candidates.isEmpty()) return@runCatching null
+
+        candidates.firstOrNull { (name, _) ->
+            '_' !in name || name.contains("universal", ignoreCase = true)
+        }?.second ?: Build.SUPPORTED_ABIS.firstNotNullOfOrNull { abi ->
+            candidates.firstOrNull { (name, _) ->
+                name.endsWith("_$abi", ignoreCase = true) ||
+                    name.contains("-$abi", ignoreCase = true)
+            }?.second
+        } ?: candidates.firstOrNull()?.second
     }.getOrNull()
 
     /**
