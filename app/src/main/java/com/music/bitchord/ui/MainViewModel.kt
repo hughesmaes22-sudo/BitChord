@@ -944,7 +944,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Re-fetched rather than cached for the session: playlists are edited here. */
     fun loadPlaylists() {
-        if (!_signedIn.value || _playlistsLoading.value) return
+        if (!_signedIn.value) {
+            _playlists.value = com.music.bitchord.data.spotify.LocalPlaylistStore.playlists.value.map { playlist ->
+                UserPlaylist(
+                    playlistId = playlist.browseId,
+                    title = playlist.title,
+                    subtitle = getApplication<Application>().resources.getQuantityString(
+                        R.plurals.song_count_plural,
+                        playlist.songs.size,
+                        playlist.songs.size,
+                    ),
+                    thumbnailUrl = playlist.songs.firstOrNull { !it.thumbnailUrl.isNullOrBlank() }?.thumbnailUrl,
+                )
+            }
+            _playlistsLoading.value = false
+            return
+        }
+        if (_playlistsLoading.value) return
         val identity = listenerKey()
         _playlistsLoading.value = true
         viewModelScope.launch {
@@ -1032,7 +1048,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         song: Song,
         onResult: (added: Int, alreadyThere: Int, failed: Int) -> Unit = { _, _, _ -> },
     ) {
-        if (!requireSignIn() || playlists.isEmpty()) return
+        if (playlists.isEmpty()) return
+        if (!_signedIn.value || playlists.all { it.playlistId.startsWith("local:playlist:") }) {
+            val result = com.music.bitchord.data.spotify.LocalPlaylistStore.addSongs(
+                ids = playlists.map { it.playlistId },
+                songs = listOf(song),
+            )
+            playlists.forEach { reloadLocalDetail(it.browseId) }
+            onResult(result.added, result.alreadyThere, 0)
+            return
+        }
         viewModelScope.launch {
             val outcomes = playlists.map { addOne(it, song) }
             onResult(
@@ -1050,8 +1075,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         onResult: (added: Int, alreadyThere: Int, failed: Int) -> Unit = { _, _, _ -> },
     ) {
         if (songs.isEmpty()) return onResult(0, 0, 0)
-        // Answered either way: the queue's picker waits on this to close.
-        if (!requireSignIn() || playlists.isEmpty()) return onResult(0, 0, songs.size)
+        if (playlists.isEmpty()) return onResult(0, 0, songs.size)
+        if (!_signedIn.value || playlists.all { it.playlistId.startsWith("local:playlist:") }) {
+            val result = com.music.bitchord.data.spotify.LocalPlaylistStore.addSongs(
+                ids = playlists.map { it.playlistId },
+                songs = songs,
+            )
+            playlists.forEach { reloadLocalDetail(it.browseId) }
+            onResult(result.added, result.alreadyThere, 0)
+            return
+        }
         viewModelScope.launch {
             var addedCount = 0
             var alreadyThereCount = 0
@@ -1081,35 +1114,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private enum class AddOutcome { ADDED, ALREADY_THERE, FAILED }
-
-    private suspend fun addOne(playlist: UserPlaylist, song: Song): AddOutcome {
-        val openSongs = (_detailStack.value.firstOrNull { it.browseId == playlist.browseId }
-            ?.songs as? UiState.Success)?.data
-        val known = openSongs
-            ?: YtMusicRepository.allSongs(playlist.browseId).getOrNull()
-        if (known?.any { it.videoId == song.videoId } == true) return AddOutcome.ALREADY_THERE
-        return YtMusicRepository.addToPlaylist(playlist.playlistId, listOf(song.videoId)).fold(
-            onSuccess = { added ->
-                libraryStale = true
-                // The playlist's page may be open behind the picker — it is
-                // reachable from a row's own menu on it — so the track goes
-                // into it for the same reason [addSuggestedSong] does.
-                appendToOpenPlaylist(playlist.browseId, song, added[song.videoId])
-                AddOutcome.ADDED
-            },
-            onFailure = { AddOutcome.FAILED },
-        )
-    }
-
     /**
      * Creates a playlist, seeded with [song] when the flow started from a
      * track's menu — one request, so it can't half-succeed into an empty
      * playlist the user has to add to again.
      */
     fun createPlaylist(title: String, privacy: PlaylistPrivacy, song: Song? = null) {
-        if (!requireSignIn()) return
         val name = title.trim().ifBlank { text(R.string.new_playlist) }
+        if (!_signedIn.value) {
+            com.music.bitchord.data.spotify.LocalPlaylistStore.savePlaylist(name, listOfNotNull(song))
+            loadPlaylists()
+            return
+        }
         viewModelScope.launch {
             YtMusicRepository.createPlaylist(
                 title = name,
@@ -1140,12 +1156,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             onResult(0, 0, 0)
             return
         }
-        if (!requireSignIn()) {
-            onResult(0, 0, songs.size)
-            return
-        }
         val name = title.trim().ifBlank { text(R.string.new_playlist) }
         val uniqueSongs = songs.distinctBy { it.videoId }
+        if (!_signedIn.value) {
+            com.music.bitchord.data.spotify.LocalPlaylistStore.savePlaylist(name, uniqueSongs)
+            loadPlaylists()
+            onResult(uniqueSongs.size, songs.size - uniqueSongs.size, 0)
+            return
+        }
         viewModelScope.launch {
             val initial = uniqueSongs.take(50)
             val playlistId = YtMusicRepository.createPlaylist(
@@ -1158,8 +1176,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             val accepted = initial.mapTo(HashSet()) { it.videoId }
-            // Each later chunk has its own acknowledgement; a rejected chunk
-            // cannot be counted merely because the initial create succeeded.
             uniqueSongs.drop(50).chunked(50).forEach { chunk ->
                 if (YtMusicRepository.addToPlaylist(playlistId, chunk.map { it.videoId }).isSuccess) {
                     accepted.addAll(chunk.map { it.videoId })
