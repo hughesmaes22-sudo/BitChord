@@ -3,37 +3,153 @@ name: Android Release APK
 on:
   push:
     branches: [main]
+    tags:
+      - 'v*'
   workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-prod-release:
     runs-on: ubuntu-latest
 
     steps:
-    - name: Checkout Repository
-      uses: actions/checkout@v4
+      - name: Checkout Repository
+        uses: actions/checkout@v4
 
-    - name: Set up JDK 17
-      uses: actions/setup-java@v4
-      with:
-        java-version: '17'
-        distribution: 'temurin'
-        cache: gradle
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
 
-    - name: Setup local.properties
-      run: |
-        echo "LASTFM_API_KEY=${{ secrets.LASTFM_API_KEY }}" > local.properties
-        echo "LASTFM_SECRET=${{ secrets.LASTFM_SECRET }}" >> local.properties
-        echo "LISTEN_TOGETHER_SERVER=${{ secrets.LISTEN_TOGETHER_SERVER }}" >> local.properties
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
 
-    - name: Grant execute permission for gradlew
-      run: chmod +x gradlew
+      - name: Setup local.properties
+        env:
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_SECRET: ${{ secrets.LASTFM_SECRET }}
+          LISTEN_TOGETHER_SERVER: ${{ secrets.LISTEN_TOGETHER_SERVER }}
+        run: |
+          : > local.properties
+          [ -n "$LASTFM_API_KEY" ] && printf 'LASTFM_API_KEY=%s\n' "$LASTFM_API_KEY" >> local.properties
+          [ -n "$LASTFM_SECRET" ] && printf 'LASTFM_SECRET=%s\n' "$LASTFM_SECRET" >> local.properties
+          [ -n "$LISTEN_TOGETHER_SERVER" ] && printf 'LISTEN_TOGETHER_SERVER=%s\n' "$LISTEN_TOGETHER_SERVER" >> local.properties
+          true
 
-    - name: Build Debug APK
-      run: ./gradlew :app:assembleProdDebug
+      - name: Decode Release Keystore & Create keystore.properties
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          ALIAS: ${{ secrets.ALIAS }}
+          KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$SIGNING_KEY" ] || [ -z "$ALIAS" ] || [ -z "$KEY_STORE_PASSWORD" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::error::Missing one or more signing secrets (SIGNING_KEY, ALIAS, KEY_STORE_PASSWORD, KEY_PASSWORD)."
+            exit 1
+          fi
 
-    - name: Upload APK Artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: bitchord-prod-debug
-        path: app/build/outputs/apk/prod/debug/*.apk
+          printf '%s' "$SIGNING_KEY" | tr -d '\r\n' | base64 --decode > release.jks
+          if [ ! -s release.jks ]; then
+            echo "::error::Decoded release.jks is empty."
+            exit 1
+          fi
+
+          {
+            printf 'storeFile=release.jks\n'
+            printf 'storePassword=%s\n' "$KEY_STORE_PASSWORD"
+            printf 'keyAlias=%s\n' "$ALIAS"
+            printf 'keyPassword=%s\n' "$KEY_PASSWORD"
+          } > keystore.properties
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Build Signed Prod Release APK
+        run: ./gradlew :app:assembleProdRelease
+
+      - name: Resolve Version & Prepare Release APKs
+        id: version
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+            VERSION="${VERSION#V}"
+          else
+            BASE_VERSION=$(grep -E 'extra\["bitchordVersionName"\]' build.gradle.kts | sed -E 's/.*"([^"]+)".*/\1/')
+            BETA_SUFFIX=$(grep -E 'extra\["bitchordBetaSuffix"\]' build.gradle.kts | sed -E 's/.*"([^"]*)".*/\1/')
+            if [ -n "$BETA_SUFFIX" ]; then
+              VERSION="${BASE_VERSION}-${BETA_SUFFIX}"
+            else
+              VERSION="${BASE_VERSION}"
+            fi
+            TAG="v${VERSION}"
+          fi
+
+          if [ -z "$VERSION" ]; then
+            echo "::error::Failed to resolve app version."
+            exit 1
+          fi
+
+          case "$VERSION" in
+            *-*) IS_PRERELEASE="true" ;;
+            *) IS_PRERELEASE="false" ;;
+          esac
+
+          mkdir -p release-apks
+          for apk in app/build/outputs/apk/prod/release/*.apk; do
+            [ -e "$apk" ] || continue
+            base=$(basename "$apk")
+            case "$base" in
+              *-universal-release.apk)
+                cp "$apk" "release-apks/BitChord-${TAG}.apk"
+                ;;
+              *-arm64-v8a-release.apk)
+                cp "$apk" "release-apks/BitChord-${TAG}_arm64-v8a.apk"
+                ;;
+              *-armeabi-v7a-release.apk)
+                cp "$apk" "release-apks/BitChord-${TAG}_armeabi-v7a.apk"
+                ;;
+              *-x86_64-release.apk)
+                cp "$apk" "release-apks/BitChord-${TAG}_x86_64.apk"
+                ;;
+              *)
+                cp "$apk" "release-apks/${base}"
+                ;;
+            esac
+          done
+
+          if [ -z "$(ls -A release-apks/*.apk 2>/dev/null)" ]; then
+            echo "::error::No release APK found in app/build/outputs/apk/prod/release/."
+            exit 1
+          fi
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Release APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bitchord-prod-release-${{ steps.version.outputs.tag }}
+          path: release-apks/*.apk
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag }}
+          name: BitChord ${{ steps.version.outputs.tag }}
+          files: release-apks/*.apk
+          generate_release_notes: true
+          prerelease: ${{ steps.version.outputs.is_prerelease == 'true' }}
+          make_latest: ${{ steps.version.outputs.is_prerelease == 'false' }}
+
+      - name: Cleanup Signing Files
+        if: always()
+        run: rm -f release.jks keystore.properties
