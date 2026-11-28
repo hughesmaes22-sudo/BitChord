@@ -1,8 +1,10 @@
-import { useEffect, useRef } from 'react';
-import { Navigate, useParams } from 'react-router';
+import { Plus } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Navigate, useNavigate, useParams } from 'react-router';
 import { PageHeader } from '@/components/PageHeader';
+import { CreatePlaylistDialog } from '@/components/music/CreatePlaylistDialog';
 import { CircleLockup, SquareLockup, VideoLockup } from '@/components/music/Lockups';
-import { EmptyState, LoadError, LoadMoreError, NeedsExtension } from '@/components/music/States';
+import { EmptyState, LoadError, LoadMoreError, NeedsExtension, stateStyles } from '@/components/music/States';
 import { TrackList } from '@/components/music/TrackList';
 import { isLibrarySection, LIBRARY_SECTIONS } from '@/data/music/library';
 import { useLibrary, useSignedIn, useYouTubeReady } from '@/data/music/queries';
@@ -28,10 +30,13 @@ function useLoadMore(onVisible: (() => void) | null) {
 /** A library section (prompt §5.3): Recently Played, Artists, Albums, Songs, Made for You, All Playlists. */
 export default function LibraryPage() {
   const section = useParams().section ?? '';
+  const navigate = useNavigate();
+  const [creating, setCreating] = useState(false);
   const { missing } = useYouTubeReady();
   const auth = useYtAuth();
   const signedIn = useSignedIn();
-  const library = useLibrary(isLibrarySection(section) ? section : 'playlists');
+  const validSection = isLibrarySection(section) ? section : 'playlists';
+  const library = useLibrary(validSection);
   const loadMore = useLoadMore(
     library.hasNextPage && !library.isFetchingNextPage && !library.isFetchNextPageError
       ? () => void library.fetchNextPage()
@@ -39,9 +44,15 @@ export default function LibraryPage() {
   );
 
   if (!isLibrarySection(section)) return <Navigate to="/home" replace />;
+
   const title = LIBRARY_SECTIONS[section].title;
-  if (missing) return <NeedsExtension what="your library" />;
-  if (auth.state === 'ready' && !signedIn) {
+  const isPlaylists = section === 'playlists';
+
+  if (missing && !(isPlaylists && !signedIn)) {
+    return <NeedsExtension what="your library" />;
+  }
+
+  if (auth.state === 'ready' && !signedIn && !isPlaylists) {
     return (
       <>
         <PageHeader title={title} />
@@ -52,15 +63,47 @@ export default function LibraryPage() {
       </>
     );
   }
+
   if (library.isError && !library.data) return <LoadError error={library.error} onRetry={() => void library.refetch()} />;
   if (!library.data) return <PlainSkeleton />;
 
   const grid = library.data.pages.flatMap((page) => page.data.grid);
   const tracks = library.data.pages.flatMap((page) => page.data.tracks);
+
   return (
     <>
-      <PageHeader title={title} />
-      {!grid.length && !tracks.length && <EmptyState title="Nothing here yet" />}
+      <div className="flex items-end justify-between gap-4 pr-(--body-gutter)">
+        <PageHeader title={title} />
+        {isPlaylists && (
+          <button
+            type="button"
+            onClick={() => setCreating(true)}
+            className="mb-1 inline-flex h-8 shrink-0 items-center gap-1.5 rounded-pill bg-key-bg px-3.5 type-body-emphasized text-white hover:opacity-90"
+          >
+            <Plus size={16} strokeWidth={2.4} />
+            <span>Create Playlist</span>
+          </button>
+        )}
+      </div>
+
+      {!grid.length && !tracks.length && (
+        <div className={stateStyles.state}>
+          <p className={stateStyles.title}>{isPlaylists ? 'No playlists yet' : 'Nothing here yet'}</p>
+          {isPlaylists && (
+            <>
+              <p className={stateStyles.detail}>
+                {signedIn
+                  ? 'Create a playlist or add songs from any track menu.'
+                  : 'Create a local playlist saved in your browser, no Google sign-in required.'}
+              </p>
+              <button type="button" className={stateStyles.button} onClick={() => setCreating(true)}>
+                Create Playlist
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
       {grid.length > 0 && (
         <ul className={seeAllGrid} data-wide={grid.every((i) => i.wide) || undefined}>
           {grid.map((item, i) => (
@@ -76,6 +119,7 @@ export default function LibraryPage() {
           ))}
         </ul>
       )}
+
       {tracks.length > 0 && (
         <div className={seeAllTracks}>
           <TrackList
@@ -90,8 +134,19 @@ export default function LibraryPage() {
           />
         </div>
       )}
+
       {grid.length > 0 && <div ref={loadMore} aria-hidden="true" />}
       {library.isFetchNextPageError && <LoadMoreError onRetry={() => void library.fetchNextPage()} />}
+
+      <CreatePlaylistDialog
+        open={creating}
+        onClose={() => setCreating(false)}
+        onCreated={(playlistId) => {
+          if (!signedIn || playlistId.startsWith('local:playlist:')) {
+            navigate(`/playlist/${encodeURIComponent(playlistId)}`);
+          }
+        }}
+      />
     </>
   );
 }
