@@ -5208,18 +5208,34 @@ private fun BitChordApp(
                 playlistTarget = null
                 creatingPlaylist = false
             }
+            val pickerPlaylists = if (signedIn) {
+                playlists
+            } else {
+                remember(localPlaylists, context) {
+                    localPlaylists.map { playlist ->
+                        UserPlaylist(
+                            playlistId = playlist.browseId,
+                            title = playlist.title,
+                            subtitle = context.resources.getQuantityString(
+                                R.plurals.song_count_plural,
+                                playlist.songs.size,
+                                playlist.songs.size,
+                            ),
+                            thumbnailUrl = playlist.songs.firstOrNull { !it.thumbnailUrl.isNullOrBlank() }?.thumbnailUrl,
+                        )
+                    }
+                }
+            }
             PlaylistPickerSheet(
-                playlists = playlists,
-                loading = playlistsLoading,
+                playlists = pickerPlaylists,
+                loading = if (signedIn) playlistsLoading else false,
                 song = target,
                 startCreating = target == null,
+                offline = !signedIn,
                 onDismiss = dismiss,
                 onAdd = { picked ->
                     target?.let { song ->
                         viewModel.addToPlaylists(picked, song) { added, alreadyThere, failed ->
-                            // One line for the whole batch, saying the outcome
-                            // that matters most: what went in, else that it was
-                            // all there already, else that it didn't work.
                             showQueueNotice(
                                 when {
                                     added > 1 -> context.resources.getQuantityString(
@@ -5236,35 +5252,6 @@ private fun BitChordApp(
                 },
                 onCreate = { title, privacy ->
                     viewModel.createPlaylist(title, privacy, target)
-                },
-            )
-        }
-
-        albumPlaylistTarget?.let { target ->
-            PlaylistPickerSheet(
-                playlists = playlists,
-                loading = playlistsLoading,
-                song = target.songs.firstOrNull(),
-                headerTitle = target.title,
-                onDismiss = { albumPlaylistTarget = null },
-                onAdd = { picked ->
-                    viewModel.addSongsToPlaylists(picked, target.songs) { added, alreadyThere, failed ->
-                        showQueueNotice(
-                            when {
-                                added > 0 -> context.getString(R.string.song_added_to_playlist)
-                                alreadyThere > 0 && failed == 0 -> context.getString(R.string.song_already_in_playlist)
-                                else -> context.getString(R.string.failed)
-                            },
-                        )
-                    }
-                },
-                onCreate = { title, privacy ->
-                    viewModel.createPlaylistWithVideoIds(
-                        title = title,
-                        privacy = privacy,
-                        videoIds = target.songs.map { it.videoId },
-                        songs = target.songs,
-                    )
                 },
             )
         }
@@ -5436,7 +5423,7 @@ private fun BitChordApp(
                     QueueShuffle.enableForNextQueue()
                     play(songs, songs.indices.random())
                 }.takeIf { target.fromCard },
-                onAddToPlaylists = if (target.type == BrowseType.ALBUM && target.browseId != null && signedIn) {
+                onAddToPlaylists = if (target.type == BrowseType.ALBUM && target.browseId != null) {
                     {
                         browseActions = null
                         viewModel.loadPlaylists()
