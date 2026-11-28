@@ -37,20 +37,20 @@ jobs:
     - name: Grant execute permission for gradlew
       run: chmod +x gradlew
 
-    - name: Build Signed Prod Release APK
-      run: ./gradlew assembleProdRelease
+    - name: Build Debug APK
+     run: ./gradlew :app:assembleProdDebug
 
     - name: Upload APK Artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: bitchord-prod-release-signed
-        path: app/build/outputs/apk/prod/release/*.apk
+     uses: actions/upload-artifact@v4
+     with:
+       name: bitchord-prod-debug
+       path: app/build/outputs/apk/prod/debug/*.apk
 
     # Built by the same assembleProdRelease, with the same key. The watch app
     # only pairs with a phone app signed by the same key, so a prod watch APK
     # for these phone builds can only come from here, never a local build.
-    - name: Upload Wear OS APK Artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: bitchord-wear-prod-release-signed
-        path: wearos/build/outputs/apk/prod/release/*.apk
+    #- name: Upload Wear OS APK Artifact
+    #  uses: actions/upload-artifact@v4
+    #  with:
+    #    name: bitchord-wear-prod-release-signed
+    #    path: wearos/build/outputs/apk/prod/release/*.apk
