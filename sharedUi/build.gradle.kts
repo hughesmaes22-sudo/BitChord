@@ -53,8 +53,10 @@ kotlin {
     applyDefaultHierarchyTemplate()
 
     compilerOptions {
-        freeCompilerArgs.add("-Xexpect-actual-classes")
-    }
+    freeCompilerArgs.add("-Xexpect-actual-classes")
+    freeCompilerArgs.add("-Xskip-metadata-version-check")
+}
+
 
     sourceSets {
         // Both targets are JVMs, so the UI is written once against the JDK here
