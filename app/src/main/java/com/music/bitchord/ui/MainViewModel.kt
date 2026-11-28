@@ -1058,14 +1058,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             onResult(result.added, result.alreadyThere, 0)
             return
         }
-        viewModelScope.launch {
-            val outcomes = playlists.map { addOne(it, song) }
-            onResult(
-                outcomes.count { it == AddOutcome.ADDED },
-                outcomes.count { it == AddOutcome.ALREADY_THERE },
-                outcomes.count { it == AddOutcome.FAILED },
-            )
-        }
+        addSongsToPlaylists(playlists, listOf(song), onResult)
     }
 
     /** Adds every distinct song in [songs] to each selected playlist, serially. */
