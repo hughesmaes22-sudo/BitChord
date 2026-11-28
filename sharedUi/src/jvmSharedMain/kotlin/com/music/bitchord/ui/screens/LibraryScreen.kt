@@ -159,14 +159,14 @@ fun LibraryScreen(
             }
             if (!signedIn) {
                 item(key = "shelf:$PLAYLISTS") {
-                    val emptyPlaylists = HomeShelf(PLAYLISTS, emptyList())
+                    val guestPlaylistShelf = HomeShelf(PLAYLISTS, guestPlaylists)
                     PlaylistShelf(
-                        shelf = emptyPlaylists,
+                        shelf = guestPlaylistShelf,
                         onItemClick = onShelfItemClick,
                         onItemLongPress = onShelfItemLongPress,
                         onNewPlaylist = onNewPlaylist,
                         onImportSpotifyPlaylist = onImportSpotifyPlaylist,
-                        onShowAll = { onShowAll(emptyPlaylists) },
+                        onShowAll = { onShowAll(guestPlaylistShelf) },
                     )
                 }
                 item {
