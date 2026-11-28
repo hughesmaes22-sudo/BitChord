@@ -1960,7 +1960,7 @@ fun SettingsScreen(
                     append("GitHub")
                 }
                 append("  ")
-                withLink(LinkAnnotation.Url("https://http://instagram.com/chsrd_", linkStyles)) {
+                withLink(LinkAnnotation.Url("https://instagram.com/chsrd_", linkStyles)) {
                     append("Instagram")
                 }
                 append("\n~YouTube Music & Listen Together Backend")
