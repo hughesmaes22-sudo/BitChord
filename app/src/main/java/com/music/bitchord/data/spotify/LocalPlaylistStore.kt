@@ -19,11 +19,12 @@ data class LocalPlaylist(
 object LocalPlaylistStore {
     private const val PREF_NAME = "bitchord_local_playlists"
     private const val KEY_PLAYLISTS = "playlists_json"
-
     private lateinit var prefs: SharedPreferences
 
     private val _playlists = MutableStateFlow<List<LocalPlaylist>>(emptyList())
     val playlists = _playlists.asStateFlow()
+
+    class AddResult(val added: Int, val alreadyThere: Int)
 
     fun init(context: Context) {
         prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -65,15 +66,41 @@ object LocalPlaylistStore {
 
     fun savePlaylist(title: String, songs: List<Song>): LocalPlaylist {
         val id = "sp_local_" + System.currentTimeMillis()
-        val playlist = LocalPlaylist(id = id, title = title, songs = songs)
+        val uniqueSongs = songs.filter { it.videoId.isNotBlank() }.distinctBy { it.videoId }
+        val playlist = LocalPlaylist(id = id, title = title.trim(), songs = uniqueSongs)
         val updated = listOf(playlist) + _playlists.value.filterNot { it.id == id }
         _playlists.value = updated
         persist(updated)
         return playlist
     }
 
+    fun addSongs(ids: Collection<String>, songs: List<Song>): AddResult {
+        val cleanIds = ids.map { it.removePrefix("local:playlist:").removePrefix("VL") }.toSet()
+        val incoming = songs.filter { it.videoId.isNotBlank() }.distinctBy { it.videoId }
+        var added = 0
+        var alreadyThere = 0
+
+        val updated = _playlists.value.map { playlist ->
+            if (playlist.id !in cleanIds && playlist.browseId !in ids) return@map playlist
+            val known = playlist.songs.mapTo(HashSet()) { it.videoId }
+            val fresh = incoming.filter { known.add(it.videoId) }
+            if (fresh.isEmpty()) {
+                alreadyThere++
+                playlist
+            } else {
+                added++
+                playlist.copy(songs = playlist.songs + fresh)
+            }
+        }
+        _playlists.value = updated
+        persist(updated)
+        return AddResult(added = added, alreadyThere = alreadyThere)
+    }
+
     fun deletePlaylist(id: String) {
-        val updated = _playlists.value.filterNot { it.id == id || it.browseId == id || it.id == id.removePrefix("local:playlist:") }
+        val updated = _playlists.value.filterNot {
+            it.id == id || it.browseId == id || it.id == id.removePrefix("local:playlist:")
+        }
         _playlists.value = updated
         persist(updated)
     }
@@ -82,18 +109,15 @@ object LocalPlaylistStore {
         val cleanId = id.removePrefix("local:playlist:").removePrefix("VL")
         val updated = _playlists.value.map {
             if (it.id == cleanId || it.id == id || it.browseId == id) {
-                it.copy(title = newTitle)
-            } else it
+                it.copy(title = newTitle.trim())
+            } else {
+                it
+            }
         }
         _playlists.value = updated
         persist(updated)
     }
 
-    /**
-     * Takes one row of [song] out of the playlist at [browseId]. The first
-     * copy, when the playlist holds it twice: rows here carry no per-row id
-     * to say which copy was picked, and they play the same either way.
-     */
     fun removeSong(browseId: String, song: Song) {
         val updated = _playlists.value.map { playlist ->
             if (playlist.browseId != browseId) return@map playlist
