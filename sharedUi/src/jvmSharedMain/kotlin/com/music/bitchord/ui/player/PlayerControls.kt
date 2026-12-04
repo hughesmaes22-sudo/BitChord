@@ -549,6 +549,7 @@ internal fun BestPartPill(
     val mixing by PlayerSettings.smartMixInProgress.collectAsStateWithLifecycle()
 
     val haptics = rememberHaptics()
+    val liquidGlass by PlayerSettings.liquidGlass.collectAsStateWithLifecycle()
     val reduceDynamicBlur by PlayerSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val autoMixHold = rememberAutoMixFrostHold()
     AnimatedVisibility(
@@ -586,7 +587,9 @@ internal fun BestPartPill(
                     .vibrantChrome(chrome)
                     .background(discFill(chrome)),
             )
-            Box(Modifier.matchParentSize().glassRim(shape))
+            if (liquidGlass) {
+    Box(Modifier.matchParentSize().glassRim(shape))
+}
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.padding(start = 12.dp, end = 15.dp, top = 7.dp, bottom = 7.dp),
@@ -1114,18 +1117,15 @@ internal fun GlassDiscPair(
     modifier: Modifier = Modifier,
     content: @Composable RowScope.() -> Unit,
 ) {
-    val liquidGlass by PlayerSettings.liquidGlass.collectAsStateWithLifecycle()
     val reduceDynamicBlur by PlayerSettings.reduceDynamicBlur.collectAsStateWithLifecycle()
     val autoMixHold = rememberAutoMixFrostHold()
     Box(modifier) {
-        if (liquidGlass) {
-            Box(
-                Modifier
-                    .matchParentSize()
-                    .clip(DiscPairShape)
-                    .glassFrost(hazeState, flat = reduceDynamicBlur || overlayOpen() || autoMixHold()),
-            )
-        }
+        Box(
+            Modifier
+                .matchParentSize()
+                .clip(DiscPairShape)
+                .glassFrost(hazeState, flat = reduceDynamicBlur || overlayOpen() || autoMixHold()),
+        )
         Row(verticalAlignment = Alignment.CenterVertically, content = content)
     }
 }
